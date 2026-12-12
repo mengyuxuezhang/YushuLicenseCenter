@@ -4,6 +4,8 @@
 
 统一 JSON 响应为 `{success:true,data}` 或 `{success:false,code,error}`。中心入口为 `/api/license-center/v1`，实例凭据与用途令牌使用 `Authorization: Bearer ...`，只能通过 HTTPS 传输。测试仅允许显式 `NODE_ENV=test` 的127.0.0.1 HTTP。
 
+企业版以独立的 `enterprise` 模式、用途和 `/enterprise/` 实例路由接入。运营员入口、签名校验、额度及兼容要求见[企业版接入与回退](ENTERPRISE.md)。下文未特别说明的实例接口适用于个人版。
+
 ## 中心运营
 
 | 方法与相对路径 | 作用与约束 |
