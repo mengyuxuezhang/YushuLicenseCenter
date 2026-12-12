@@ -1,19 +1,19 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
-const props = defineProps<{ delivery: { text: string; expiresAt: number } }>()
+const props = defineProps<{ delivery: { text: string; expiresAt: number; enterprise?: boolean } }>()
 const emit = defineEmits<{ close: [] }>()
 const dialog = ref<HTMLDialogElement | null>(null), message = ref(''), area = ref<HTMLTextAreaElement | null>(null)
 async function copy() {
-  try { await navigator.clipboard.writeText(props.delivery.text); message.value = '已复制，交给代理商粘贴激活即可。' }
+  try { await navigator.clipboard.writeText(props.delivery.text); message.value = '已复制，请交给对应部署的负责人。' }
   catch { area.value?.focus(); area.value?.select(); message.value = '请按 Ctrl+C 复制已选中的完整接入信息。' }
 }
 onMounted(() => dialog.value?.showModal()); onUnmounted(() => dialog.value?.close())
 </script>
 <template>
   <dialog ref="dialog" class="grant-dialog" aria-label="授权接入信息" @cancel.prevent="emit('close')">
-    <header class="dialog-heading"><div><h2>复制给代理商，一次粘贴激活</h2><p>代理商进入管理后台“授权与连接”，粘贴下方整段内容并点击“激活并应用”。</p></div><button type="button" class="secondary" @click="emit('close')">关闭</button></header>
+    <header class="dialog-heading"><div><h2>{{ delivery.enterprise ? '企业版接入信息' : '复制给代理商，一次粘贴激活' }}</h2><p v-if="delivery.enterprise">请将整段内容交给企业后台管理员，仅限对应企业部署使用。</p><p v-else>代理商进入管理后台“授权与连接”，粘贴下方整段内容并点击“激活并应用”。</p></div><button type="button" class="secondary" @click="emit('close')">关闭</button></header>
     <label>授权接入信息<textarea ref="area" :value="delivery.text" rows="6" readonly spellcheck="false" autocomplete="off" /></label>
-    <p>有效期至 {{ new Date(delivery.expiresAt).toLocaleString() }}。请仅交付给对应代理商；重新生成后，先前未使用的信息失效。</p>
+    <p>有效期至 {{ new Date(delivery.expiresAt).toLocaleString() }}。请妥善保管。重新生成后，先前未使用的信息失效。</p>
     <button class="primary" @click="copy">复制接入信息</button><p v-if="message" role="status">{{ message }}</p>
   </dialog>
 </template>

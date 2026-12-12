@@ -69,3 +69,8 @@ td small { display: block; margin-top: 4px; overflow-wrap: anywhere; }
 
 .password-card { max-width: 640px; }.password-card label { margin-bottom: 18px; }.account-dialog { width: min(680px,calc(100vw - 40px)); }
 @media(max-width:760px) { .license-workspace .nav-section { flex-wrap: wrap; }.license-workspace .primary-nav .nav-item { flex: 1 1 100px; } }
+.license-workspace .list-toolbar { flex-wrap: wrap; }
+.license-workspace .list-toolbar select { width: auto; min-width: 126px; }
+.license-workspace .list-toolbar .search-field { min-width: min(220px, 100%); }
+.product-switch { display: flex; gap: 8px; margin-bottom: 16px; }
+.license-workspace .product-switch button[aria-pressed="true"] { background: var(--brand); color: #fff; border-color: var(--brand); }
