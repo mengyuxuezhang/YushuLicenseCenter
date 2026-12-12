@@ -25,6 +25,14 @@ export function registerLicenseCenterRoutes(app, { center, operators }) {
   app.post(`${base}/operator/grants/:id/rotate`, endpoint(req => center.rotate(req.params.id, req.body, req.operator)))
   app.post(`${base}/operator/grants/:id/migration/complete`, endpoint(req => center.completeMigration(req.params.id, req.body, req.operator)))
   app.post(`${base}/operator/reminders`, endpoint(() => center.reminders()))
+  const business = center.enterprise
+  app.post(`${base}/operator/enterprise/packages`, endpoint(req => business.publishPackage(req.body, req.operator)))
+  app.patch(`${base}/operator/enterprise/packages/:id`, endpoint(req => business.updatePackage(req.params.id, req.body, req.operator)))
+  app.delete(`${base}/operator/enterprise/packages/:id`, endpoint(req => business.deletePackage(req.params.id, req.body, req.operator)))
+  for (const [path, service] of [[base, center], [base + '/enterprise', business]]) registerInstanceRoutes(app, path, service)
+}
+
+function registerInstanceRoutes(app, base, center) {
   app.post(`${base}/activate`, endpoint(req => center.activate(req.body)))
   app.post(`${base}/desktop-policy`, endpoint(req => center.desktopPolicy(req.body)))
   app.post(`${base}/refresh`, endpoint(req => center.refresh(bearer(req))))

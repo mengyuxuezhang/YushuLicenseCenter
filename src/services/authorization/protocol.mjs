@@ -37,6 +37,21 @@ export function verifyClaims(token, { keys, audience, instanceId, now = Date.now
     const claims = JSON.parse(Buffer.from(parts[1], 'base64url'))
     if (claims.protocolVersion !== 1 || claims.aud !== audience || !Number.isFinite(claims.exp) || !Number.isFinite(claims.iat)
       || claims.exp <= now || claims.iat > now + 30_000 || (instanceId && claims.instanceId !== instanceId)) throw new Error()
+    if (typeof audience === 'string' && audience.startsWith('enterprise-')) {
+      const lifetime = { 'enterprise-onboarding': 7 * 24 * HOUR, 'enterprise-deployment': 24 * HOUR,
+        'enterprise-desktop': 24 * HOUR, 'enterprise-build': 60_000 }[audience]
+      if (claims.modelMode !== 'enterprise' || !lifetime || claims.exp <= claims.iat ||
+        claims.exp - claims.iat > lifetime || !Number.isSafeInteger(claims.iat) ||
+        parts.some(part => Buffer.from(part, 'base64url').toString('base64url') !== part)) throw new Error()
+      identifier(claims.instanceId)
+      if (audience === 'enterprise-deployment') {
+        if (claims.hierarchy !== 'single' || claims.level !== 1 || claims.status !== 'enabled' ||
+          claims.domain !== domain(claims.domain) || claims.organizationId !== claims.id) throw new Error()
+      } else {
+        identifier(claims.sub)
+        if (audience === 'enterprise-desktop' && (!/^[A-Za-z0-9_-]{43}$/.test(claims.nonce) || domain(claims.origin) !== claims.origin)) throw new Error()
+      }
+    }
     return claims
   } catch { throw failure('INVALID_LICENSE', '授权签名、用途、实例或有效期不正确', 403) }
 }

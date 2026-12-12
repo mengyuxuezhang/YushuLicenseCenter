@@ -11,5 +11,6 @@ export function presentAudit(row, state) {
   if (row.event === 'grant_deleted') description = '授权已撤销并从列表移除，经营数据和历史记录保留'
   if (row.event === 'operator_login') description = row.loginMode === 'captcha' ? '通过账号、密码和图片验证码登录' : '通过账号、密码和动态验证码登录'
   if (row.event === 'resource_reserved') description = detail.kind === 'builds' ? '受理构建任务并占用累计构建额度' : '创建项目并占用项目额度'
-  return { ...row, eventLabel, targetLabel, actorLabel: state.operators?.[row.actor]?.displayName || state.grants[row.actor]?.name || row.actor || '系统', description }
+  const localize = label => row.product === 'enterprise' ? label.replaceAll('代理', '企业') : label
+  return { ...row, eventLabel: localize(eventLabel), targetLabel, actorLabel: state.operators?.[row.actor]?.displayName || state.grants[row.actor]?.name || row.actor || '系统', description: localize(description) }
 }
