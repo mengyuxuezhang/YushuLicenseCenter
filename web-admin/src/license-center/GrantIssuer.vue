@@ -64,7 +64,7 @@ function submit() {
       </fieldset>
       <p v-if="!selected" class="error">请先在「套餐配置」中创建该版本的套餐。</p>
       <p v-else-if="enterprise" class="notice">
-        企业项目 {{ quotaLabel(selected.quotas.projects) }} · 累计构建 {{ quotaLabel(selected.quotas.builds) }}。
+        企业项目 {{ quotaLabel(selected.quotas.projects) }} · 累计构建 {{ quotaLabel(selected.quotas.builds) }} · 每家企业员工上限 {{ selected.quotas.seats?.value ?? '未设置' }}。
         只适用于企业管理后台及企业客户端。请填写 HTTPS 根地址，省略部署子路径。
       </p>
       <div class="dialog-actions"><button class="primary" :disabled="busy || !selected">签发并生成接入信息</button></div>

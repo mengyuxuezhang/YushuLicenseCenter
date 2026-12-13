@@ -180,8 +180,19 @@ test('企业套餐同步、并发预占、释放未确认构建和已确认累�
     code: 'PACKAGE_IN_USE',
   })
   await assert.rejects(enterprise.publishPackage(state.packages[0], actor), { code: 'INVALID_CAPABILITY' })
-  const quotas = { ...pkg.quotas, builds: { mode: 'limited', value: 1 } }
+  await assert.rejects(enterprise.updatePackage(pkg.id, { ...pkg, expectedVersion: 1 }, actor), {
+    code: 'INVALID_QUOTA',
+  })
+  const seats = { mode: 'limited', value: 5 }
+  const quotas = { ...pkg.quotas, builds: { mode: 'limited', value: 1 }, seats }
+  await assert.rejects(enterprise.updatePackage(pkg.id, {
+    ...pkg, expectedVersion: 1, quotas: { ...quotas, seats: { ...seats, value: 100001 } },
+  }, actor), { code: 'INVALID_QUOTA' })
   await enterprise.updatePackage(pkg.id, { ...pkg, expectedVersion: 1, quotas }, actor)
+  const refreshed = await enterprise.refresh(credential)
+  const [deployment] = refreshed.grants
+  assert.deepEqual(verify(deployment.certificate, 'enterprise-deployment').quotas.seats, seats)
+  assert.equal((await center.list()).packages[0].quotas.seats, undefined)
   await assert.rejects(enterprise.introspect(old, build), { code: 'STALE_LICENSE' })
   const active = await token()
   const claims = verify(active, build)

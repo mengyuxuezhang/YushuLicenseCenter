@@ -1,7 +1,7 @@
 export type Quota = { mode: 'none' | 'limited' | 'unlimited'; value?: number }
 export type Capability = { key: string; enabled: boolean; transferable: false; limitValue: number }
 export type CapabilityGroup = { name: string; permissions: { key: string; name: string; description: string; planned: boolean }[] }
-export type LicensePackage = { id: string; version: number; grantCount?: number; name: string; capabilities: Capability[]; quotas: { projects: Quota; builds: Quota } }
+export type LicensePackage = { id: string; version: number; grantCount?: number; name: string; capabilities: Capability[]; quotas: { projects: Quota; builds: Quota; seats?: { mode: 'limited'; value: number } } }
 export type Grant = { id: string; name: string; version: number; status: string; packageId: string; packageVersion: number; modelMode: 'custom' | 'fixed' | 'enterprise'; usage?: { projects: number; builds: number }; domain: string; instanceId: string | null; expiresAt: string | null; capabilities: Capability[]; quotas: LicensePackage['quotas'] }
 export type Issuance = Pick<Grant, 'name' | 'domain' | 'modelMode' | 'packageId' | 'packageVersion' | 'expiresAt'>
 export type ChangePreview = { previewDigest: string; before: Grant; after: Grant; usage: Record<string, number>; preservesUsage: boolean }

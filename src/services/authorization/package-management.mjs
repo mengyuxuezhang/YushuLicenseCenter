@@ -18,7 +18,7 @@ function editable(state, id, expectedVersion) {
   return pkg
 }
 export function createPackage(state, input, actor, now, audit) {
-  const pkg = validatePackage({ ...input, version: 1 })
+  const pkg = validatePackage({ ...input, version: 1 }, state.enterpriseMode)
   if (Object.values(state.packages).some(p => p.id === pkg.id)) throw failure('PACKAGE_EXISTS', '套餐已存在，请使用编辑功能', 409)
   state.packages[`${pkg.id}:1`] = pkg
   audit(state, actor, 'package_created', pkg.id, now(), { name: pkg.name })
@@ -26,7 +26,7 @@ export function createPackage(state, input, actor, now, audit) {
 }
 export function updatePackage(state, id, input, actor, now, audit) {
   const before = editable(state, id, input.expectedVersion)
-  const pkg = validatePackage({ ...input, id: before.id, version: before.version + 1 })
+  const pkg = validatePackage({ ...input, id: before.id, version: before.version + 1 }, state.enterpriseMode)
   const grants = subscribers(state, id)
   state.packages[`${pkg.id}:${pkg.version}`] = pkg
   for (const grant of grants) {
