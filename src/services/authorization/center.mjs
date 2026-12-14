@@ -6,7 +6,7 @@ import { createPackage, updatePackage, deletePackage, latestPackage, currentPack
 import { presentAudit } from './audit-presentation.mjs'
 import { parseSupplierExpiresAt } from './expiry.mjs'
 import { CAPABILITY_GROUPS, DEFAULT_PACKAGES } from './packages.mjs'
-import { HOUR, digest, domain, equal, failure, identifier, secret, signClaims, verifyClaims } from './protocol.mjs'
+import { HOUR, digest, domain, enterpriseOrigin, equal, failure, identifier, secret, signClaims, verifyClaims } from './protocol.mjs'
 
 export const emptyCenterState = () => ({ packages: Object.fromEntries(DEFAULT_PACKAGES.map(p => [`${p.id}:${p.version}`, p])), grants: {}, codes: {}, credentials: {}, audit: [], resources: {}, notices: {}, sessions: {}, otpCounters: {} })
 const publicGrant = ({ credentialHash, previousBinding, ...grant }) => ({ ...grant, ...(previousBinding ? { previousBinding: { instanceId: previousBinding.instanceId, domain: previousBinding.domain, expiresAt: previousBinding.expiresAt } } : {}) })
@@ -38,6 +38,7 @@ export function createLicenseCenter(options) {
 }
 
 function createPartition({ store, privateKey, publicKeys, keyId, credentialKey, responseProofKeys = {}, centerUrl = 'https://license.okpa.cn', now = Date.now }, enterprise) {
+  const address = enterprise ? enterpriseOrigin : domain
   const buildAudience = enterprise ? 'enterprise-build' : 'official-build'
   const audiences = enterprise ? [buildAudience] : [buildAudience, 'official-resources', 'official-updates']
   if (!privateKey || !publicKeys?.[keyId] || !credentialKey) throw new Error('Explicit signing and credential keys required')
@@ -70,6 +71,7 @@ function createPartition({ store, privateKey, publicKeys, keyId, credentialKey, 
     }
     assertAvailable(state, grant, now())
     grant.version++
+    if (grant.offline && !grant.expiresAt) throw failure('INVALID_MODE','离线授权需要到期时间')
     const impact = { before: publicGrant(original), after: publicGrant(grant), usage: Object.fromEntries(['projects', 'builds'].map(k => [k, usage(state, grant, k)])), preservesUsage: true }
     return { grant, impact: { ...impact, previewDigest: digest(JSON.stringify(impact)) } }
   }
@@ -90,14 +92,40 @@ function createPartition({ store, privateKey, publicKeys, keyId, credentialKey, 
   }
   const delivery = createOnboardingDelivery({ store, signing, publicKeys, centerUrl, now, audit })
   return {
+    offline(id, request, actor) {
+      if (!enterprise) throw failure('INVALID_MODE','仅企业版支持离线授权')
+      return store.transaction(state => {
+        const grant = current(state, id, now())
+        const {domain: origin, publicKey, challenge, proof} = request ?? {}
+        const invalid = () => failure('INVALID_REQUEST','离线申请与授权、实例或有效期不匹配')
+        if (!grant.offline || !grant.expiresAt || grant.domain !== origin || request.format !== 'yushu-request-v1' ||
+            !/^[A-Za-z0-9_-]{43}$/.test(challenge) || !/^[A-Za-z0-9_-]{59}$/.test(publicKey)) throw invalid()
+        const data = Buffer.from(JSON.stringify(['yushu-request-v1',origin,publicKey,challenge]))
+        try {
+          const key = crypto.createPublicKey({key:Buffer.from(publicKey,'base64url'),format:'der',type:'spki'})
+          if (key.asymmetricKeyType !== 'ed25519' || !crypto.verify(null,data,key,Buffer.from(proof,'base64url'))) throw invalid()
+        } catch { throw invalid() }
+        const instanceId = digest(publicKey).slice(0,32)
+        if (Number.isFinite(grant.activatedAt) && (!grant.offline || grant.instanceId !== instanceId)) throw invalid()
+        if (grant.offlineChallenge === challenge) throw failure('DUPLICATE','请重新生成申请文件')
+        Object.assign(grant,{offline:true,offlineChallenge:challenge,instanceId,activatedAt:grant.activatedAt ?? now(),version:grant.version+1})
+        assertAvailable(state,grant,now())
+        for (const code of Object.values(state.codes)) if (code.grantId===id) code.status='revoked'
+        const certificate = signClaims({aud:'enterprise-offline',modelMode:'enterprise',id,instanceId,publicKey,challenge,
+          domain:origin,version:grant.version,quotas:grant.quotas,capabilities:grant.capabilities,
+          hierarchy:'single',level:1,status:'enabled',iat:now(),expiresAt:grant.expiresAt,exp:Date.parse(grant.expiresAt)},signing)
+        audit(state,actor,'offline_issued',id,now(),{instanceId,version:grant.version})
+        return {certificate}
+      })
+    },
     onboardingInfo: delivery.issue,
     onboardingKeys: delivery.publicKeys,
     async desktopPolicy(input) {
-      const origin = domain(input.origin), nonce = String(input.nonce || '')
+      const origin = address(input.origin), nonce = String(input.nonce || '')
       if (!/^[A-Za-z0-9_-]{43}$/.test(nonce)) throw failure('INVALID_CHALLENGE', '客户端校验挑战无效')
       const state = await store.read(), issuedAt = now()
       const matches = Object.values(state.grants).flatMap(grant => {
-        if ((grant.modelMode === 'enterprise') !== enterprise || grant.level !== 1 || grant.deletedAt || grant.status !== 'enabled' || !Number.isFinite(grant.activatedAt) || grant.expiresAt && Date.parse(grant.expiresAt) <= now()) return []
+        if (grant.offline || (grant.modelMode === 'enterprise') !== enterprise || grant.level !== 1 || grant.deletedAt || grant.status !== 'enabled' || !Number.isFinite(grant.activatedAt) || grant.expiresAt && Date.parse(grant.expiresAt) <= now()) return []
         if (grant.domain === origin) return [grant]
         if (grant.previousBinding?.domain === origin && grant.previousBinding.expiresAt > now()) return [{ ...grant, ...grant.previousBinding, bindingExpiresAt: grant.previousBinding.expiresAt }]
         return []
@@ -140,10 +168,15 @@ function createPartition({ store, privateKey, publicKeys, keyId, credentialKey, 
       const importedUsage = structuredClone(initialUsage)
       for (const kind of ['projects', 'builds']) initialUsage[kind] -= imported[kind].length
       const grant = { id, name, level: 1, modelMode: mode(input.modelMode, enterprise), packageId: pkg.id, packageVersion: pkg.version, capabilities: structuredClone(pkg.capabilities), quotas: structuredClone(pkg.quotas), initialUsage, importedUsage,
-        version: 1, status: 'enabled', expiresAt, domain: domain(input.domain), instanceId: null, activatedAt: null, createdAt: now() }
+        version: 1, status: 'enabled', expiresAt, domain: address(input.domain), instanceId: null, activatedAt: null, createdAt: now() }
+      if (input.offline === true) {
+        if (!enterprise || !expiresAt || !Number.isSafeInteger(pkg.quotas.seats?.value)) throw failure('INVALID_MODE','离线企业须设置到期时间和员工上限')
+        grant.offline = true
+      }
       state.grants[id] = grant
       for (const kind of ['projects', 'builds']) for (const resourceId of imported[kind]) state.resources[JSON.stringify([id, kind, resourceId])] = { grantId: id, rootId: id, organizationId: id, kind, resourceId, reservationId: crypto.randomUUID(), provisional: false, confirmed: true, imported: true, createdAt: now() }
-      const code = secret(); state.codes[digest(code)] = { grantId: id, status: 'unused', expiresAt: now() + 7 * 24 * HOUR }
+      const code = grant.offline ? null : secret()
+      if (code) state.codes[digest(code)] = { grantId: id, status: 'unused', expiresAt: now() + 7 * 24 * HOUR }
       audit(state, actor, 'grant_issued', id, now(), { initialUsage }); return { grant: publicGrant(grant), code }
     }) },
     preview: async (id, patch) => change(await store.read(), id, patch).impact,
@@ -158,11 +191,12 @@ function createPartition({ store, privateKey, publicKeys, keyId, credentialKey, 
       for (const [hash, grantId] of Object.entries(state.credentials)) if (grantId === id) delete state.credentials[hash]
       audit(state, actor, 'grant_deleted', id, now(), { name: grant.name }); return { deleted: true }
     }) },
-    reissueCode(id, actor) { return store.transaction(state => { const grant = current(state, id, now()); if (Number.isFinite(grant.activatedAt)) throw failure('ALREADY_ACTIVATED', '已激活实例通过换机或续期处理', 409); for (const c of Object.values(state.codes)) if (c.grantId === id && c.status === 'unused') c.status = 'revoked'; const code = secret(); state.codes[digest(code)] = { grantId: id, status: 'unused', expiresAt: now() + 7 * 24 * HOUR }; audit(state, actor, 'code_reissued', id, now()); return { code } }) },
-    activate(input) { single(input); const instanceId = identifier(input.instanceId), origin = domain(input.domain), requestId = identifier(input.requestId); return store.transaction(state => {
+    reissueCode(id, actor) { return store.transaction(state => { const grant = current(state, id, now()); if (grant.offline || Number.isFinite(grant.activatedAt)) throw failure('ALREADY_ACTIVATED', '已激活实例通过换机或续期处理', 409); for (const c of Object.values(state.codes)) if (c.grantId === id && c.status === 'unused') c.status = 'revoked'; const code = secret(); state.codes[digest(code)] = { grantId: id, status: 'unused', expiresAt: now() + 7 * 24 * HOUR }; audit(state, actor, 'code_reissued', id, now()); return { code } }) },
+    activate(input) { single(input); const instanceId = identifier(input.instanceId), origin = address(input.domain), requestId = identifier(input.requestId); return store.transaction(state => {
       const hash = digest(input.code || ''), code = state.codes[hash]
       if (!code || !['unused', 'used'].includes(code.status) || code.status === 'unused' && code.expiresAt <= now()) throw failure('INVALID_CODE', '激活码不存在、过期或作废', 403)
       const grant = current(state, code.grantId, now())
+      if (grant.offline) throw failure('INVALID_MODE','请导入离线授权文件')
       if (enterprise && input.modelMode !== undefined) mode(input.modelMode, true)
       if (code.expectedInstanceId && code.expectedInstanceId !== instanceId) throw failure('BINDING_MISMATCH', '接入信息与实例不符', 403)
       if (grant.domain !== origin || code.status === 'used' && (code.requestId !== requestId || grant.instanceId !== instanceId)
@@ -186,8 +220,8 @@ function createPartition({ store, privateKey, publicKeys, keyId, credentialKey, 
       }, signing) }
     },
     introspect: async (token, audience) => validateService(await store.read(), token, audience),
-    async rotate(id, input, actor) { single(input); const instanceId = identifier(input.instanceId), origin = domain(input.domain), overlapHours = input.overlapHours ?? 0; if (!Number.isFinite(overlapHours) || overlapHours < 0 || overlapHours > 24) throw failure('INVALID_OVERLAP', '临时双实例不得超过24小时'); return store.transaction(state => { const grant = current(state, id, now()); if (!Number.isFinite(grant.activatedAt) || input.expectedVersion !== grant.version) throw failure('VERSION_CONFLICT', '授权未激活或版本已变化', 409); if (grant.previousBinding) delete state.credentials[grant.previousBinding.credentialHash]; grant.previousBinding = overlapHours ? { credentialHash: grant.credentialHash, instanceId: grant.instanceId, domain: grant.domain, expiresAt: now() + overlapHours * HOUR } : null; if (!overlapHours) delete state.credentials[grant.credentialHash]; const credential = secret(); Object.assign(grant, { credentialHash: digest(credential), instanceId, domain: origin, version: grant.version + 1 }); assertAvailable(state, grant, now()); state.credentials[grant.credentialHash] = id; audit(state, actor, 'instance_rotated', id, now(), { instanceId, overlapHours }); return { credential, certificate: certificate(grant) } }) },
-    completeMigration(id, input, actor) { return store.transaction(state => { const grant = current(state, id, now()); if (input.expectedVersion !== grant.version) throw failure('VERSION_CONFLICT', '授权版本已变化', 409); if (grant.previousBinding) delete state.credentials[grant.previousBinding.credentialHash]; grant.previousBinding = null; audit(state, actor, 'migration_completed', id, now()); return publicGrant(grant) }) },
+    async rotate(id, input, actor) { single(input); const instanceId = identifier(input.instanceId), origin = address(input.domain), overlapHours = input.overlapHours ?? 0; if (!Number.isFinite(overlapHours) || overlapHours < 0 || overlapHours > 24) throw failure('INVALID_OVERLAP', '临时双实例不得超过24小时'); return store.transaction(state => { const grant = current(state, id, now()); if (grant.offline) throw failure('INVALID_MODE','离线实例请使用申请文件'); if (!Number.isFinite(grant.activatedAt) || input.expectedVersion !== grant.version) throw failure('VERSION_CONFLICT', '授权未激活或版本已变化', 409); if (grant.previousBinding) delete state.credentials[grant.previousBinding.credentialHash]; grant.previousBinding = overlapHours ? { credentialHash: grant.credentialHash, instanceId: grant.instanceId, domain: grant.domain, expiresAt: now() + overlapHours * HOUR } : null; if (!overlapHours) delete state.credentials[grant.credentialHash]; const credential = secret(); Object.assign(grant, { credentialHash: digest(credential), instanceId, domain: origin, version: grant.version + 1 }); assertAvailable(state, grant, now()); state.credentials[grant.credentialHash] = id; audit(state, actor, 'instance_rotated', id, now(), { instanceId, overlapHours }); return { credential, certificate: certificate(grant) } }) },
+    completeMigration(id, input, actor) { return store.transaction(state => { const grant = current(state, id, now()); if (grant.offline) throw failure('INVALID_MODE','离线授权不允许在线换绑'); if (input.expectedVersion !== grant.version) throw failure('VERSION_CONFLICT', '授权版本已变化', 409); if (grant.previousBinding) delete state.credentials[grant.previousBinding.credentialHash]; grant.previousBinding = null; audit(state, actor, 'migration_completed', id, now()); return publicGrant(grant) }) },
     async resourceUsage(token) { const state = await store.read(), { grant } = validateService(state, token, buildAudience); return Object.fromEntries(['projects', 'builds'].map(k => [k, { used: usage(state, grant, k), quota: grant.quotas[k], limit: grant.quotas[k].mode === 'limited' ? grant.quotas[k].value : 0 }])) },
     resource(token, input) { return store.transaction(state => {
       const { grant } = validateService(state, token, buildAudience), kind = input.kind, resourceId = identifier(input.resourceId), action = input.action || 'reserve'

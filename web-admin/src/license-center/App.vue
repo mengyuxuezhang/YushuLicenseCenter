@@ -52,6 +52,22 @@ watch(token, value => {
   packageMode.value = 'personal'
   state.value = { grants: [], packages: [], capabilityGroups: [], audit: [], notices: [] }
 })
+function offline(grant: Grant, event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || !confirm('签发后绑定此离线实例，无法远程撤销已导出的文件。请确认地址、期限和席位。')) return
+  void run(async () => {
+    if(file.size > 8192) throw new Error('申请文件过大')
+    const data = await request<{certificate:string}>('/grants/'+encodeURIComponent(grant.id)+'/offline',JSON.parse(await file.text()))
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(new Blob([data.certificate]))
+    link.download = grant.id+'.ylic'
+    link.click()
+    setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+    await load()
+  })
+}
 async function deliver(grant: Grant) {
   const response = await request<{ text: string; expiresAt: number }>('/grants/'+encodeURIComponent(grant.id)+'/onboarding', {})
   delivery.value = { ...response, enterprise: grant.modelMode === 'enterprise' }
@@ -65,7 +81,8 @@ async function createGrant(input: Issuance) {
     modeFilter.value = input.modelMode
     statusFilter.value = 'all'
     await load()
-    await deliver(grant)
+    if (grant.offline) success.value='请在部署绑定栏导入 .yreq 申请文件'
+    else await deliver(grant)
   })
 }
 function edit(g: Grant) { error.value = ''; selected.value = g; impact.value = null; change.status = g.status; change.expiresAt = ''; change.neverExpires = false; change.modelMode = g.modelMode; change.packageKey = `${g.packageId}:${catalog(g.modelMode).packages.find(p => p.id === g.packageId)?.version || g.packageVersion}`; migration.domain = g.domain; migration.instanceId = ''; migration.overlapHours = 0 }
@@ -104,7 +121,7 @@ async function confirmRowAction() { await run(async () => {
       <template v-if="page==='grants'">
         <div class="stats"><article class="metric-card"><span>全部授权</span><strong>{{ counts.total }}</strong><small>含个人版与企业版</small><span class="metric-icon"><KeyRound :size="20" /></span></article><article class="metric-card"><span>正常状态</span><strong>{{ counts.enabled }}</strong><small>当前有效且未暂停的授权</small><span class="metric-icon"><ShieldCheck :size="20" /></span></article><article class="metric-card"><span>企业版</span><strong>{{ counts.enterprise }}</strong><small>独立部署的企业授权</small><span class="metric-icon"><SlidersHorizontal :size="20" /></span></article></div>
         <section class="list-toolbar" aria-label="授权筛选"><div class="search-field"><Search :size="17" /><input v-model="search" aria-label="搜索代理" placeholder="搜索名称、域名或授权编号" /></div><select v-if="state.enterprise" v-model="modeFilter" aria-label="筛选授权模式"><option value="all">全部模式</option><option value="enterprise">企业版</option><option value="fixed">固定 OKPA</option><option value="custom">自定义服务商</option></select><select v-model="statusFilter" aria-label="筛选授权状态"><option value="all">全部状态</option><option value="enabled">正常</option><option value="suspended">暂停</option><option value="expired">已到期</option><option value="revoked">已撤销</option></select><button @click="search='';statusFilter='all';modeFilter='all'"><RotateCcw :size="15" />重置</button><span class="result-count">共 {{ visibleGrants.length }} 条</span></section>
-        <section class="card list-card"><div class="table-scroll"><table><thead><tr><th>授权主体</th><th>模式 / 套餐</th><th>状态 / 期限</th><th>部署绑定</th><th class="action-column">操作</th></tr></thead><tbody><tr v-for="g in visibleGrants" :key="g.id"><td><div class="entity-cell"><span class="entity-icon"><KeyRound :size="18" /></span><div><strong>{{ g.name }}</strong><small>{{ g.id }}</small></div></div></td><td>{{ modeLabel(g.modelMode) }}<small>{{ packageLabel(catalog(g.modelMode).packages,g.packageId,g.packageVersion) }}</small><small v-if="g.modelMode === 'enterprise' && g.usage">构建 {{ g.usage.builds }} / {{ quotaLabel(g.quotas.builds) }}</small><small v-if="g.modelMode === 'enterprise'">每家企业员工上限 {{ g.quotas.seats?.value ?? '未设置' }}</small></td><td><span class="status-badge" :class="g.status === 'enabled' && g.expiresAt && Date.parse(g.expiresAt) <= Date.now() ? 'expired' : g.status">{{ statusLabel(g.status === 'enabled' && g.expiresAt && Date.parse(g.expiresAt) <= Date.now() ? 'expired' : g.status) }}</span><small>{{ g.expiresAt ? new Date(g.expiresAt).toLocaleString('zh-CN') : '不限期' }}</small></td><td class="binding-cell">{{ g.domain }}<small>{{ g.instanceId || '未激活' }}</small></td><td><div class="row-actions"><button class="text-button" :disabled="busy || g.status==='revoked'" @click="edit(g)">管理</button><button v-if="g.status!=='revoked'" class="text-button" :disabled="busy" @click="rowAction={grant:g,type:g.status==='suspended'?'enable':'suspend'}">{{ g.status==='suspended' ? '启用' : '停用' }}</button><button class="text-button danger" :disabled="busy" @click="rowAction={grant:g,type:'delete'}">删除</button><button v-if="!g.instanceId && g.status==='enabled'" class="text-button" :disabled="busy" @click="run(() => deliver(g))">复制接入信息</button></div></td></tr><tr v-if="!visibleGrants.length"><td colspan="5" class="empty-state"><KeyRound :size="28" /><strong>{{ state.grants.length ? '没有符合条件的授权' : state.enterprise ? '尚未签发授权' : '尚未签发代理授权' }}</strong><span>{{ state.grants.length ? '请调整搜索关键词或状态筛选。' : '点击右上方“签发授权”创建第一份授权。' }}</span></td></tr></tbody></table></div></section>
+        <section class="card list-card"><div class="table-scroll"><table><thead><tr><th>授权主体</th><th>模式 / 套餐</th><th>状态 / 期限</th><th>部署绑定</th><th class="action-column">操作</th></tr></thead><tbody><tr v-for="g in visibleGrants" :key="g.id"><td><div class="entity-cell"><span class="entity-icon"><KeyRound :size="18" /></span><div><strong>{{ g.name }}</strong><small>{{ g.id }}</small></div></div></td><td>{{ modeLabel(g.modelMode) }}<small>{{ packageLabel(catalog(g.modelMode).packages,g.packageId,g.packageVersion) }}</small><small v-if="g.modelMode === 'enterprise' && g.usage">构建 {{ g.usage.builds }} / {{ quotaLabel(g.quotas.builds) }}</small><small v-if="g.modelMode === 'enterprise'">每家企业员工上限 {{ g.quotas.seats?.value ?? '未设置' }}</small></td><td><span class="status-badge" :class="g.status === 'enabled' && g.expiresAt && Date.parse(g.expiresAt) <= Date.now() ? 'expired' : g.status">{{ statusLabel(g.status === 'enabled' && g.expiresAt && Date.parse(g.expiresAt) <= Date.now() ? 'expired' : g.status) }}</span><small>{{ g.expiresAt ? new Date(g.expiresAt).toLocaleString('zh-CN') : '不限期' }}</small></td><td class="binding-cell">{{ g.domain }}<small>{{ g.offline ? '完全离线 · ' : '' }}{{ g.instanceId || '未激活' }}</small><label v-if="g.offline && g.status==='enabled' && g.expiresAt" style="cursor:pointer;color:#235add">导入申请并签发离线授权<input hidden type="file" accept=".yreq" @change="offline(g,$event)"></label></td><td><div class="row-actions"><button class="text-button" :disabled="busy || g.status==='revoked'" @click="edit(g)">管理</button><button v-if="g.status!=='revoked'" class="text-button" :disabled="busy" @click="rowAction={grant:g,type:g.status==='suspended'?'enable':'suspend'}">{{ g.status==='suspended' ? '启用' : '停用' }}</button><button class="text-button danger" :disabled="busy" @click="rowAction={grant:g,type:'delete'}">删除</button><button v-if="!g.offline && !g.instanceId && g.status==='enabled'" class="text-button" :disabled="busy" @click="run(() => deliver(g))">复制接入信息</button></div></td></tr><tr v-if="!visibleGrants.length"><td colspan="5" class="empty-state"><KeyRound :size="28" /><strong>{{ state.grants.length ? '没有符合条件的授权' : state.enterprise ? '尚未签发授权' : '尚未签发代理授权' }}</strong><span>{{ state.grants.length ? '请调整搜索关键词或状态筛选。' : '点击右上方“签发授权”创建第一份授权。' }}</span></td></tr></tbody></table></div></section>
       </template>
       <AccountSettings v-if="profile && (page==='password' || page==='accounts' && profile.canManageAccounts)" :key="page" :mode="page" :profile="profile" :request="request" @password-changed="passwordChanged" />
       <template v-if="page==='packages'">

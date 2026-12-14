@@ -14,6 +14,14 @@ export function equal(a, b) {
   const left = Buffer.from(String(a)), right = Buffer.from(String(b))
   return left.length === right.length && crypto.timingSafeEqual(left, right)
 }
+export function enterpriseOrigin(value) {
+  const invalid = () => failure('INVALID_DOMAIN', '企业地址须为 HTTP 或 HTTPS 根地址，可指定端口')
+  if (typeof value !== 'string' || !/^https?:\/\/(?:[a-z0-9.-]+|\[[\da-f:]+\])(?::\d{1,5})?\/?$/i.test(value)) throw invalid()
+  let url
+  try { url = new URL(value) } catch { throw invalid() }
+  if (url.port === '0' || (!url.hostname.startsWith('[') && url.hostname.split('.').some(label => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)))) throw invalid()
+  return url.origin
+}
 export function domain(value) {
   let url
   try { url = new URL(value) } catch { throw failure('INVALID_DOMAIN', '生产域名必须为 HTTPS 根地址') }
@@ -46,10 +54,10 @@ export function verifyClaims(token, { keys, audience, instanceId, now = Date.now
       identifier(claims.instanceId)
       if (audience === 'enterprise-deployment') {
         if (claims.hierarchy !== 'single' || claims.level !== 1 || claims.status !== 'enabled' ||
-          claims.domain !== domain(claims.domain) || claims.organizationId !== claims.id) throw new Error()
+          claims.domain !== enterpriseOrigin(claims.domain) || claims.organizationId !== claims.id) throw new Error()
       } else {
         identifier(claims.sub)
-        if (audience === 'enterprise-desktop' && (!/^[A-Za-z0-9_-]{43}$/.test(claims.nonce) || domain(claims.origin) !== claims.origin)) throw new Error()
+        if (audience === 'enterprise-desktop' && (!/^[A-Za-z0-9_-]{43}$/.test(claims.nonce) || enterpriseOrigin(claims.origin) !== claims.origin)) throw new Error()
       }
     }
     return claims

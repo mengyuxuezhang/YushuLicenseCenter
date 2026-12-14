@@ -12,7 +12,7 @@ const props = defineProps<{
 const emit = defineEmits<{ close: []; issue: [input: Issuance] }>()
 const dialog = ref<HTMLDialogElement | null>(null)
 const form = reactive({
-  name: '', domain: '', expiresAt: '',
+  offline: false, name: '', domain: '', expiresAt: '',
   mode: (props.initialMode === 'enterprise' || !props.packages.length ? 'enterprise'
     : props.initialMode === 'custom' ? 'custom' : 'fixed') as Grant['modelMode'],
   packageId: '',
@@ -29,6 +29,7 @@ function trial() {
 function submit() {
   if (!selected.value || props.busy) return
   emit('issue', {
+    ...(enterprise.value && form.offline ? { offline: true } : {}),
     name: form.name.trim(), domain: form.domain.trim(), modelMode: form.mode,
     packageId: selected.value.id, packageVersion: selected.value.version,
     expiresAt: form.expiresAt ? new Date(form.expiresAt).toISOString() : null,
@@ -58,14 +59,15 @@ function submit() {
           </select>
         </label>
         <label>{{ enterprise ? '企业名称' : '代理名称' }}<input v-model="form.name" required maxlength="120" /></label>
+        <label v-if="enterprise">授权方式<select v-model="form.offline"><option :value="false">半离线（默认）</option><option :value="true">完全离线 · 通过文件授权</option></select></label>
         <label>部署域名<input v-model="form.domain" type="url" placeholder="https://agent.example.com" required /></label>
-        <label>到期时间（留空不限期）<input v-model="form.expiresAt" type="datetime-local" /></label>
+        <label>到期时间（留空不限期）<input v-model="form.expiresAt" type="datetime-local" :required="enterprise && form.offline" /></label>
         <div class="shortcuts"><button type="button" @click="trial">设为 30 天</button><button type="button" @click="form.expiresAt=''">不限期</button></div>
       </fieldset>
       <p v-if="!selected" class="error">请先在「套餐配置」中创建该版本的套餐。</p>
       <p v-else-if="enterprise" class="notice">
         企业项目 {{ quotaLabel(selected.quotas.projects) }} · 累计构建 {{ quotaLabel(selected.quotas.builds) }} · 每家企业员工上限 {{ selected.quotas.seats?.value ?? '未设置' }}。
-        只适用于企业管理后台及企业客户端。请填写 HTTPS 根地址，省略部署子路径。
+        只适用于企业管理后台及企业客户端。填写 HTTP 或 HTTPS 根地址，支持 IP 和端口。明文 HTTP 仅用于受保护网络。
       </p>
       <div class="dialog-actions"><button class="primary" :disabled="busy || !selected">签发并生成接入信息</button></div>
     </form>

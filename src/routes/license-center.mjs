@@ -26,6 +26,7 @@ export function registerLicenseCenterRoutes(app, { center, operators }) {
   app.post(`${base}/operator/grants/:id/migration/complete`, endpoint(req => center.completeMigration(req.params.id, req.body, req.operator)))
   app.post(`${base}/operator/reminders`, endpoint(() => center.reminders()))
   const business = center.enterprise
+  app.post(base+'/operator/grants/:id/offline', endpoint(req => business.offline(req.params.id,req.body,req.operator)))
   app.post(`${base}/operator/enterprise/packages`, endpoint(req => business.publishPackage(req.body, req.operator)))
   app.patch(`${base}/operator/enterprise/packages/:id`, endpoint(req => business.updatePackage(req.params.id, req.body, req.operator)))
   app.delete(`${base}/operator/enterprise/packages/:id`, endpoint(req => business.deletePackage(req.params.id, req.body, req.operator)))
