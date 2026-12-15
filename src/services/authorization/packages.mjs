@@ -21,7 +21,7 @@ export function validatePackage(input, enterprise = false) {
   if (enterprise) {
     const seats = input.quotas?.seats
     if (seats?.mode !== 'limited' || !Number.isSafeInteger(seats.value) || seats.value < 1 || seats.value > 100000)
-      throw failure('INVALID_QUOTA', '每家企业员工上限须为 1 至 100000 的整数')
+      throw failure('INVALID_QUOTA', '站点员工总上限须为 1 至 100000 的整数')
     quotas.seats = { mode: 'limited', value: seats.value }
   }
   return { id: input.id, version: input.version, name: input.name.trim(), capabilities, quotas }

@@ -139,7 +139,7 @@ it('运营员选择企业专属套餐并签发 30 天授权，接入、筛选与
     button('编辑').click()
     await nextTick()
     expect(host.querySelector('dialog')?.textContent).toContain('企业构建')
-    await change('[aria-label="每家企业员工上限"]', '5')
+    await change('[aria-label="站点员工总上限"]', '5')
     await submit('dialog form')
     await vi.waitFor(() => expect(host.textContent).toContain('企业基础套餐”已保存'))
     expect(requests.find((x) => x.method === 'PATCH' && x.url === '/enterprise/packages/enterprise')?.body)

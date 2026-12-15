@@ -16,7 +16,7 @@ export function packagePayload(draft: Omit<ReturnType<typeof packageDraft>, 'sea
   if (enterprise) {
     const seats = draft.seats
     if (typeof seats !== 'number' || !Number.isSafeInteger(seats) || seats < 1 || seats > 100000)
-      throw new Error('每家企业员工上限须为 1 至 100000 的整数')
+      throw new Error('站点员工总上限须为 1 至 100000 的整数')
     quotas.seats = { mode: 'limited', value: seats }
   }
   return { id, version, name: draft.name.trim(), quotas,

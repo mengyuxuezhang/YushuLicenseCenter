@@ -12,7 +12,7 @@ const rows = computed(() => {
     ['到期时间',dateLabel(before.expiresAt),dateLabel(after.expiresAt)],
     ['项目数量',quotaLabel(before.quotas.projects),quotaLabel(after.quotas.projects)],
     ['累计构建次数',quotaLabel(before.quotas.builds),quotaLabel(after.quotas.builds)],
-    ...(after.modelMode === 'enterprise' ? [['每家企业员工上限', before.quotas.seats?.value ?? '未设置', after.quotas.seats?.value ?? '未设置']] : []),
+    ...(after.modelMode === 'enterprise' ? [['站点员工总上限', before.quotas.seats?.value ?? '未设置', after.quotas.seats?.value ?? '未设置']] : []),
   ]
 })
 const capabilityChanges = computed(() => props.groups.flatMap(group => group.permissions).flatMap(p => {
